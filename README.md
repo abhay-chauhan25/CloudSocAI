@@ -7,7 +7,7 @@ A lightweight **AWS security monitoring platform**: a cloud SIEM plus CSPM, with
 It reads AWS CloudTrail logs and account configuration, finds suspicious activity and insecure settings, groups related findings into incidents, explains *why* each one scored as it did, and shows it all in a dashboard.
 
 > **Status: portfolio prototype.**
-> - **Tested on:** synthetic CloudTrail data and offline (stubbed) AWS calls. The real-AWS path (S3 ingestion, live posture collection, Terraform lab) is built and tested offline, but hasn't yet been run against a live account.
+> - **Tested on:** synthetic CloudTrail data, offline (stubbed) AWS calls, and one end-to-end run of the Terraform lab on a live AWS account: 192 real CloudTrail events, every planted scenario detected, both planted misconfigurations found. That run also exposed two false positives, now fixed ([results](docs/aws-lab.md#verified-run-2026-12-22)).
 > - **Not production software:** single user, localhost only.
 
 ![Incident view: explainable risk, advisory AI analysis, findings, MITRE ATT&CK, timeline](docs/screenshots/incident.png)

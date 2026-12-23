@@ -10,7 +10,7 @@ from app.collectors.cloudtrail_file import load_cloudtrail_file
 from app.detection.base import Detector
 from app.detection.rules.account import ConsoleLoginWithoutMfa, RootAccountUse
 from app.detection.rules.cloudtrail import CloudTrailLoggingStopped, CloudTrailTrailDeleted
-from app.detection.rules.failed_calls import FailedCallBurst
+from app.detection.rules.failed_calls import FailedCallBurst, is_denial
 from app.detection.rules.iam import (
     AccessKeyCreated,
     AdministratorAccessAttached,
@@ -363,6 +363,42 @@ def test_successful_calls_do_not_count() -> None:
     assert detect(FailedCallBurst(), *events) == []
 
 
+def test_not_found_errors_are_not_probing() -> None:
+    # Seen in the live AWS lab: Terraform reading a bucket asks for every
+    # optional setting and gets a "does not exist" error for each one unset.
+    codes = [
+        "NoSuchBucketPolicy",
+        "NoSuchCORSConfiguration",
+        "NoSuchLifecycleConfiguration",
+        "NoSuchWebsiteConfiguration",
+        "ReplicationConfigurationNotFoundError",
+        "NoSuchEntityException",
+    ]
+    events = [
+        make_event("GetBucketPolicy", at=START + timedelta(seconds=i), error_code=code)
+        for i, code in enumerate(codes)
+    ]
+
+    assert detect(FailedCallBurst(), *events) == []
+
+
+@pytest.mark.parametrize(
+    ("code", "denied"),
+    [
+        ("AccessDenied", True),
+        ("AccessDeniedException", True),
+        ("Client.UnauthorizedOperation", True),  # EC2's spelling in CloudTrail
+        ("UnauthorizedOperation", True),
+        ("NoSuchBucketPolicy", False),
+        ("TrailNotFoundException", False),
+        ("ThrottlingException", False),
+        (None, False),
+    ],
+)
+def test_only_authorization_denials_count(code: str | None, denied: bool) -> None:
+    assert is_denial(code) is denied
+
+
 def test_failures_by_different_principals_are_not_combined() -> None:
     other_user = {**IAM_USER, "arn": f"arn:aws:iam::{ACCOUNT}:user/other", "userName": "other"}
     events = failures(3, every=timedelta(seconds=1)) + failures(
@@ -383,7 +419,7 @@ def test_one_continuous_burst_is_one_finding() -> None:
 def test_separate_bursts_are_separate_findings() -> None:
     first = failures(5, every=timedelta(seconds=1))
     later = [
-        make_event("ListUsers", at=START + timedelta(hours=1, seconds=i), error_code="Denied")
+        make_event("ListUsers", at=START + timedelta(hours=1, seconds=i), error_code="AccessDenied")
         for i in range(5)
     ]
 

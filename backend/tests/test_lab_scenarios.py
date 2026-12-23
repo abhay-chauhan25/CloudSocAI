@@ -21,7 +21,7 @@ from tests.aws_stubs import StubbedSession
 
 ACCOUNT = "123456789012"
 USER = "cloudsoc-lab-scenario-user"
-TRAIL = "cloudsoc-lab-trail"
+TRAIL = "cloudsoc-lab-target-trail"
 TRAIL_ARN = f"arn:aws:cloudtrail:us-east-1:{ACCOUNT}:trail/{TRAIL}"
 DENIED_ROLE = f"arn:aws:iam::{ACCOUNT}:role/cloudsoc-lab-denied"
 # Stands in for the secret key AWS returns; it must never reach the logs.
@@ -76,10 +76,17 @@ def test_only_a_lab_tagged_trail_is_accepted(tags: list[dict], allowed: bool) ->
 
     with session.active():
         if allowed:
-            check_lab_trail(session.clients["cloudtrail"], TRAIL)
+            check_lab_trail(session.clients["cloudtrail"], TRAIL, "cloudsoc-lab")
         else:
             with pytest.raises(LabGuardError, match="not tagged"):
-                check_lab_trail(session.clients["cloudtrail"], TRAIL)
+                check_lab_trail(session.clients["cloudtrail"], TRAIL, "cloudsoc-lab")
+
+
+def test_the_monitoring_trail_is_never_a_target() -> None:
+    session = StubbedSession("cloudtrail")  # refused before any call is made
+
+    with session.active(), pytest.raises(LabGuardError, match="monitoring trail"):
+        check_lab_trail(session.clients["cloudtrail"], "cloudsoc-lab-trail", "cloudsoc-lab")
 
 
 def test_only_the_lab_denied_role_is_accepted() -> None:
@@ -94,7 +101,7 @@ def test_command_refuses_before_changing_anything(monkeypatch: pytest.MonkeyPatc
     session = StubbedSession("sts", "cloudtrail")
     session.stubs["sts"].add_response("get_caller_identity", identity("210987654321"))
     monkeypatch.setattr(scenarios, "create_session", lambda profile, region: session)
-    args = ["--region", "us-east-1", "--account-id", ACCOUNT, "--trail-name", TRAIL]
+    args = ["--region", "us-east-1", "--account-id", ACCOUNT]
 
     with session.active():  # no other call is stubbed, so any change would fail the test
         exit_code = scenarios.main([*args, "--denied-role-arn", DENIED_ROLE])

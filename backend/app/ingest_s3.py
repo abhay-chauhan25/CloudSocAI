@@ -4,7 +4,14 @@ Usage (from backend/, with the database running and AWS credentials
 configured, e.g. `aws configure --profile cloudsoc-reader`):
 
     python -m app.ingest_s3 --bucket cloudsoc-lab-trail-logs \\
-        --account-id 123456789012 --region us-east-1 --profile cloudsoc-reader
+        --account-id 123456789012 --region us-east-2 --region us-east-1 \\
+        --bucket-region us-east-2 --profile cloudsoc-reader
+
+A multi-region trail files each region's events under its own folder, and
+global services (IAM, STS sign-in) under us-east-1 wherever the trail
+lives, so --region is repeatable. Requests always go to the bucket's own
+region (--bucket-region, default: the first --region): an account limited
+to one region can still read every folder of its bucket.
 
 Reads one UTC day per --date (default: today) and is safe to re-run:
 events already stored are skipped. Every S3 object is stored in its own
@@ -22,7 +29,7 @@ from sqlalchemy.exc import OperationalError
 
 from app.collectors.aws import AwsAccessError, create_session
 from app.collectors.cloudtrail_file import CloudTrailFileError
-from app.collectors.cloudtrail_s3 import LogLocation, list_log_keys, read_log_object
+from app.collectors.cloudtrail_s3 import REGION, LogLocation, list_log_keys, read_log_object
 from app.db import create_db_engine, create_session_factory
 from app.ingest import ingest_records, log_report
 
@@ -41,7 +48,16 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Ingest CloudTrail logs from S3.")
     parser.add_argument("--bucket", required=True, help="S3 bucket the trail delivers to")
     parser.add_argument("--account-id", required=True, help="account whose logs to read")
-    parser.add_argument("--region", required=True, help="region whose logs to read")
+    parser.add_argument(
+        "--region",
+        dest="regions",
+        action="append",
+        required=True,
+        help="region whose logs to read (repeatable)",
+    )
+    parser.add_argument(
+        "--bucket-region", help="region the bucket is in (default: the first --region)"
+    )
     parser.add_argument("--prefix", default="", help="the trail's S3 key prefix, if any")
     parser.add_argument("--organization-id", help="organization ID, for organization trails")
     parser.add_argument(
@@ -56,7 +72,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--max-objects",
         type=int,
         default=DEFAULT_MAX_OBJECTS,
-        help=f"stop after this many log files per day (default {DEFAULT_MAX_OBJECTS})",
+        help=f"stop after this many log files per day and region (default {DEFAULT_MAX_OBJECTS})",
     )
     return parser.parse_args(argv)
 
@@ -66,15 +82,21 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
     try:
-        location = LogLocation(
-            bucket=args.bucket,
-            account_id=args.account_id,
-            region=args.region,
-            prefix=args.prefix,
-            organization_id=args.organization_id,
-        )
+        locations = [
+            LogLocation(
+                bucket=args.bucket,
+                account_id=args.account_id,
+                region=region,
+                prefix=args.prefix,
+                organization_id=args.organization_id,
+            )
+            for region in dict.fromkeys(args.regions)  # each region once, in the order given
+        ]
     except ValueError as exc:
         logger.error("%s", exc)
+        return EXIT_INVALID_ARGUMENTS
+    if args.bucket_region is not None and not REGION.fullmatch(args.bucket_region):
+        logger.error("not an AWS region name: %r", args.bucket_region)
         return EXIT_INVALID_ARGUMENTS
     if args.max_objects < 1:
         logger.error("--max-objects must be at least 1")
@@ -82,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
     days = args.dates or [datetime.now(UTC).date()]
 
     try:
-        s3 = create_session(args.profile, args.region).client("s3")
+        s3 = create_session(args.profile, args.bucket_region or args.regions[0]).client("s3")
     except AwsAccessError as exc:
         logger.error("%s", exc)
         return EXIT_AWS_UNAVAILABLE
@@ -91,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
     sessions = create_session_factory(engine)
     all_clean = True
     try:
-        for day in days:
+        for day, location in ((d, loc) for d in days for loc in locations):
             prefix = location.day_prefix(day)
             try:
                 listing = list_log_keys(s3, location.bucket, prefix, args.max_objects)
@@ -104,9 +126,10 @@ def main(argv: list[str] | None = None) -> int:
                 logger.info("skipped %r: not a CloudTrail log file", key)
             if listing.truncated:
                 logger.warning(
-                    "more than %d log files for %s; rerun with a higher --max-objects",
+                    "more than %d log files for %s in %s; rerun with a higher --max-objects",
                     args.max_objects,
                     day,
+                    location.region,
                 )
                 all_clean = False
 

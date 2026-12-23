@@ -55,6 +55,10 @@ class AwsShape(BaseModel):
 class AccountSummary(AwsShape):
     account_mfa_enabled: int = Field(alias="AccountMFAEnabled")
     account_access_keys_present: int = Field(alias="AccountAccessKeysPresent")
+    # Whether the root user has a password at all. Accounts whose root access
+    # is managed centrally (by AWS Organizations, or AWS itself for Free plan
+    # projects) report 0. None: the snapshot does not say.
+    account_password_present: int | None = Field(default=None, alias="AccountPasswordPresent")
 
 
 ROOT_REPORT_USER = "<root_account>"

@@ -4,7 +4,7 @@ Usage (from backend/, after `terraform apply`, with the admin profile you
 applied Terraform with):
 
     python -m app.lab.scenarios --profile <admin-profile> --region us-east-1 \\
-        --account-id <account-id> --trail-name cloudsoc-lab-trail \\
+        --account-id <account-id> \\
         --denied-role-arn arn:aws:iam::<account-id>:role/cloudsoc-lab-denied
 
 Every scenario undoes itself, and every change it makes is reversible and
@@ -13,14 +13,22 @@ confined to lab resources:
     iam-persistence    create a user, attach then detach AdministratorAccess,
                        create then delete an access key, delete the user.
                        The user never holds admin rights and a key at once.
-    logging-tampering  stop the lab trail and immediately restart it, then
-                       try to delete a trail that does not exist.
+    logging-tampering  stop the lab's target trail and immediately restart
+                       it, then try to delete a trail that does not exist.
+                       Runs last.
+
+The tampering scenario never touches the trail CloudSOC reads. A trail
+cannot reliably record its own sabotage: stopping it also drops events
+still in its delivery pipeline, including the StopLogging call itself. So
+the lab stops a second "target" trail while the monitoring trail watches,
+just as an organization trail watches member accounts in production.
     failed-call-burst  assume the no-permission role and make six calls that
                        are all denied.
 
-Guards: the credentials must belong to --account-id, the trail must carry
-the lab's Project tag, and the role must be the lab's denied role, so a
-typo cannot point this at a real account's trail.
+Guards: the credentials must belong to --account-id, the target trail must
+carry the lab's Project tag and must not be the monitoring trail, and the
+role must be the lab's denied role, so a typo cannot point this at a real
+account's trail.
 """
 
 import argparse
@@ -58,7 +66,12 @@ def check_account(sts: BaseClient, expected_account_id: str) -> None:
         )
 
 
-def check_lab_trail(cloudtrail: BaseClient, trail_name: str) -> None:
+def check_lab_trail(cloudtrail: BaseClient, trail_name: str, prefix: str) -> None:
+    if trail_name == f"{prefix}-trail":
+        raise LabGuardError(
+            f"{trail_name!r} is the monitoring trail CloudSOC reads; stopping it would "
+            "drop the very events the scenario is meant to produce"
+        )
     trails = cloudtrail.describe_trails(trailNameList=[trail_name], includeShadowTrails=False)
     if not trails["trailList"]:
         raise LabGuardError(f"trail {trail_name!r} not found in this region")
@@ -166,7 +179,8 @@ def failed_call_burst(
     return denied_calls
 
 
-SCENARIOS = ("iam-persistence", "logging-tampering", "failed-call-burst")
+# Tampering last: anything run after it would race the target trail's restart.
+SCENARIOS = ("iam-persistence", "failed-call-burst", "logging-tampering")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -174,7 +188,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--profile", help="admin profile used for terraform apply")
     parser.add_argument("--region", required=True)
     parser.add_argument("--account-id", required=True, help="the lab account (safety check)")
-    parser.add_argument("--trail-name", required=True, help="the lab trail (must be tagged)")
+    parser.add_argument(
+        "--target-trail", help="trail to stop (default: <prefix>-target-trail; must be tagged)"
+    )
     parser.add_argument("--denied-role-arn", required=True)
     parser.add_argument("--prefix", default="cloudsoc-lab", help="Terraform's name_prefix")
     parser.add_argument("--scenario", choices=SCENARIOS, action="append", help="default: all")
@@ -186,7 +202,8 @@ def main(argv: list[str] | None = None) -> int:
         sts = session.client("sts")
         cloudtrail = session.client("cloudtrail")
         check_account(sts, args.account_id)
-        check_lab_trail(cloudtrail, args.trail_name)
+        target_trail = args.target_trail or f"{args.prefix}-target-trail"
+        check_lab_trail(cloudtrail, target_trail, args.prefix)
         check_denied_role(args.denied_role_arn, args.account_id, args.prefix)
     except LabGuardError as exc:
         logger.error("%s", exc)
@@ -200,7 +217,7 @@ def main(argv: list[str] | None = None) -> int:
 
     runs: dict[str, Callable[[], object]] = {
         "iam-persistence": lambda: iam_persistence(session.client("iam"), args.prefix),
-        "logging-tampering": lambda: logging_tampering(cloudtrail, args.trail_name, args.prefix),
+        "logging-tampering": lambda: logging_tampering(cloudtrail, target_trail, args.prefix),
         "failed-call-burst": lambda: failed_call_burst(sts, args.denied_role_arn, args.region),
     }
     failed = False

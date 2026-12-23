@@ -57,13 +57,15 @@ The Terraform lab creates exactly this policy on a role; see [aws-lab.md](aws-la
 
 ```bash
 cd backend
-python -m app.ingest_s3 --bucket <bucket> --account-id <account-id> --region us-east-1 \
-    --profile cloudsoc-reader --date 2026-10-06
+python -m app.ingest_s3 --bucket <bucket> --account-id <account-id> --region us-east-2 \
+    --region us-east-1 --profile cloudsoc-reader --date 2026-10-06
 python -m app.detect
 ```
 
 | Option | Meaning |
 |---|---|
+| `--region` | A region folder to read. Repeatable: add `--region us-east-1` for a trail outside us-east-1, because global events (IAM, STS, sign-ins) are delivered to the `us-east-1` folder |
+| `--bucket-region` | Region of the bucket itself, used for every S3 call. Defaults to the first `--region`, so reading the `us-east-1` folder doesn't need access to us-east-1 |
 | `--date` | UTC day to read. Repeatable; defaults to today |
 | `--prefix` | The trail's S3 key prefix, if one was configured |
 | `--organization-id` | For organization trails, whose keys include `o-…` |

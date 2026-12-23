@@ -36,6 +36,11 @@ locals {
   # policy must name the trail before the trail can be created.
   trail_arn = "arn:${local.partition}:cloudtrail:${var.region}:${local.account_id}:trail/${local.trail_name}"
 
+  # The trail the logging-tampering scenario stops (see scenarios.tf).
+  target_trail_name   = "${var.name_prefix}-target-trail"
+  target_trail_prefix = "target"
+  target_trail_arn    = "arn:${local.partition}:cloudtrail:${var.region}:${local.account_id}:trail/${local.target_trail_name}"
+
   # The role CloudSOC reads with, and the role the failed-call scenario uses.
   # Both trust only principals in this account (who also need sts:AssumeRole).
   account_root = "arn:${local.partition}:iam::${local.account_id}:root"

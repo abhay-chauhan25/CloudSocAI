@@ -11,19 +11,44 @@ from app.schemas.finding import Finding, Severity
 DEFAULT_THRESHOLD = 5
 DEFAULT_WINDOW = timedelta(minutes=5)
 
+# Error codes AWS services use when IAM (or an SCP or resource policy) denies
+# a call. EC2 prefixes its codes with "Client." in CloudTrail.
+DENIAL_CODES = frozenset(
+    {
+        "AccessDenied",
+        "AccessDeniedException",
+        "UnauthorizedOperation",
+        "Client.UnauthorizedOperation",
+        "UnauthorizedAccess",
+        "AuthorizationError",
+        "AuthorizationErrorException",
+    }
+)
+
+
+def is_denial(error_code: str | None) -> bool:
+    """True for "you are not allowed", false for "that does not exist" and other errors.
+
+    Only denials signal someone probing their permissions. "Not found" answers
+    are routine: Terraform reading a bucket asks for every optional setting
+    (CORS, lifecycle, replication, ...) and gets NoSuch... for each one unset.
+    """
+    return error_code is not None and (error_code in DENIAL_CODES or "AccessDenied" in error_code)
+
 
 class FailedCallBurst(Detector):
     detector_id = "failed-call-burst"
     name = "Burst of failed API calls"
     description = (
-        f"One principal made {DEFAULT_THRESHOLD} or more failed API calls within "
-        f"{int(DEFAULT_WINDOW.total_seconds() // 60)} minutes."
+        f"One principal had {DEFAULT_THRESHOLD} or more API calls denied (AccessDenied, "
+        f"UnauthorizedOperation, ...) within {int(DEFAULT_WINDOW.total_seconds() // 60)} minutes."
     )
     rationale = (
         "Someone using stolen credentials usually does not know what they are allowed "
         "to do, so they probe many services and get denied repeatedly. A single denied "
-        "call is normal. False positives: misconfigured scripts or deployments retrying "
-        "a call they lack permission for (usually the same API over and over)."
+        'call is normal, and so are "not found" errors, which are not counted. False '
+        "positives: misconfigured scripts or deployments retrying a call they lack "
+        "permission for (usually the same API over and over)."
     )
     severity = Severity.MEDIUM
     # Denials have many causes (discovery, brute force, broken automation), so no
@@ -43,7 +68,7 @@ class FailedCallBurst(Detector):
         for event in events:
             principal = event.principal_arn or event.principal
             # A failure with no identifiable actor cannot be attributed to a burst.
-            if not event.success and principal is not None:
+            if not event.success and is_denial(event.error_code) and principal is not None:
                 failures_by_principal[principal].append(event)
 
         return [

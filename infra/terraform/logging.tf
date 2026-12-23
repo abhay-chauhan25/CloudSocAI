@@ -59,8 +59,9 @@ resource "aws_s3_bucket_lifecycle_configuration" "trail_logs" {
 
 data "aws_iam_policy_document" "trail_logs" {
   # CloudTrail checks the bucket ACL before delivering, then writes objects.
-  # aws:SourceArn limits both to this trail, so another account's trail
-  # cannot use the bucket (the "confused deputy" problem).
+  # aws:SourceArn limits both to the lab's trails, so another account's trail
+  # cannot use the bucket (the "confused deputy" problem). The target trail
+  # writes under its own prefix, which the reader role cannot read.
   statement {
     sid       = "AWSCloudTrailAclCheck"
     actions   = ["s3:GetBucketAcl"]
@@ -74,14 +75,17 @@ data "aws_iam_policy_document" "trail_logs" {
     condition {
       test     = "StringEquals"
       variable = "aws:SourceArn"
-      values   = [local.trail_arn]
+      values   = [local.trail_arn, local.target_trail_arn]
     }
   }
 
   statement {
-    sid       = "AWSCloudTrailWrite"
-    actions   = ["s3:PutObject"]
-    resources = ["${aws_s3_bucket.trail_logs.arn}/AWSLogs/${local.account_id}/*"]
+    sid     = "AWSCloudTrailWrite"
+    actions = ["s3:PutObject"]
+    resources = [
+      "${aws_s3_bucket.trail_logs.arn}/AWSLogs/${local.account_id}/*",
+      "${aws_s3_bucket.trail_logs.arn}/${local.target_trail_prefix}/AWSLogs/${local.account_id}/*",
+    ]
 
     principals {
       type        = "Service"
@@ -91,7 +95,7 @@ data "aws_iam_policy_document" "trail_logs" {
     condition {
       test     = "StringEquals"
       variable = "aws:SourceArn"
-      values   = [local.trail_arn]
+      values   = [local.trail_arn, local.target_trail_arn]
     }
 
     condition {

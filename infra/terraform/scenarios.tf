@@ -12,6 +12,23 @@ resource "aws_iam_role" "denied" {
   max_session_duration = 3600
 }
 
+# The trail the logging-tampering scenario stops and restarts. Stopping a
+# trail also loses events still in its delivery pipeline (including the
+# StopLogging call), so the scenario must never stop the monitoring trail:
+# the monitoring trail records the attack on this one. Single-region and
+# without global events, to keep this second copy of events small; a second
+# trail's management events cost $2.00 per 100,000.
+resource "aws_cloudtrail" "target" {
+  name                          = local.target_trail_name
+  s3_bucket_name                = aws_s3_bucket.trail_logs.id
+  s3_key_prefix                 = local.target_trail_prefix
+  is_multi_region_trail         = false
+  include_global_service_events = false
+  enable_log_file_validation    = true
+
+  depends_on = [aws_s3_bucket_policy.trail_logs]
+}
+
 # A VPC with no internet gateway and no instances: the open security group
 # below is a configuration finding, not a real exposure.
 resource "aws_vpc" "lab" {

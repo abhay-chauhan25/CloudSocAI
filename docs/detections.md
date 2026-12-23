@@ -19,7 +19,7 @@ cd backend && python -m app.detect
 | `admin-policy-attached` | High | A successful `Attach{User,Group,Role}Policy` with AWS's `AdministratorAccess` | T1098.003 Additional Cloud Roles |
 | `cloudtrail-logging-stopped` | Critical; **High if the call failed** | `StopLogging` | T1685.002 Disable or Modify Tools: Disable or Modify Cloud Log |
 | `cloudtrail-trail-deleted` | Critical; **High if the call failed** | `DeleteTrail` | T1685.002 |
-| `failed-call-burst` | Medium | One principal makes **5 or more failed calls within 5 minutes** | none (see below) |
+| `failed-call-burst` | Medium | One principal gets **5 or more authorization denials within 5 minutes** (`AccessDenied`, `UnauthorizedOperation`, …) | none (see below) |
 
 Severity reflects how strongly the evidence alone suggests danger: creating a user is routine (Low); stopping the audit log almost never is (Critical). Combining weak signals into a stronger story is the job of correlation, not of individual rules.
 
@@ -58,7 +58,9 @@ Mappings use **ATT&CK Enterprise v20** (`backend/app/mitre/catalog.py`). Each ru
 | `access-key-created` | Planned key rotation | — |
 | `admin-policy-attached` | Deliberate admin onboarding | Inline policies (`PutUserPolicy`) or customer policies granting `*:*`; only the AWS-managed policy is recognised |
 | `cloudtrail-logging-stopped` / `-trail-deleted` | Planned migrations, lab teardown | Other ways to weaken logging (`UpdateTrail`, event selectors, S3 bucket policy changes) |
-| `failed-call-burst` | Misconfigured automation retrying a forbidden call | Slow probing below 5 failures per 5 minutes; failures with no identifiable principal |
+| `failed-call-burst` | Misconfigured automation retrying a forbidden call | Slow probing below 5 denials per 5 minutes; denials with no identifiable principal; probing that returns other errors |
+
+**Why only denials count:** in the live lab, Terraform made seven calls in a few seconds that failed with `NoSuchBucketPolicy`-style "not found" errors while it checked for optional settings. An early version of the rule counted every failure and reported the admin role as probing. A missing resource isn't a refused permission, so the rule now counts only authorization errors.
 
 **Why no MITRE mapping for `failed-call-burst`:** repeated denials have many causes — cloud discovery, credential testing, broken automation. Tagging one technique would claim more than the evidence shows. Correlation can attach a technique when the surrounding activity makes the intent clear.
 

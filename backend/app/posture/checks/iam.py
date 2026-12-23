@@ -16,11 +16,16 @@ def _root_arn(snapshot: PostureSnapshot) -> str:
 class RootMfaDisabled(PostureCheck):
     check_id = "root-mfa-disabled"
     name = "Root user has no MFA"
-    description = "The account summary reports AccountMFAEnabled = 0."
+    description = (
+        "The account summary reports AccountMFAEnabled = 0 while the root user has a "
+        "password or access keys (or the snapshot does not say)."
+    )
     rationale = (
         "The root user can do anything, including closing the account, and cannot be "
         "restricted by IAM policies. With only a password protecting it, one phished or "
-        "reused password is a full account takeover. There is no legitimate exception."
+        "reused password is a full account takeover. A root user with no password and "
+        "no access keys (centrally managed root access) cannot sign in at all, so it "
+        "needs no MFA; otherwise there is no legitimate exception."
     )
     remediation = "Enable MFA on the root user, preferably a hardware security key."
     reference = "CIS AWS Foundations Benchmark: MFA enabled for the root user"
@@ -28,14 +33,21 @@ class RootMfaDisabled(PostureCheck):
     service = "iam"
 
     def evaluate(self, snapshot: PostureSnapshot) -> list[Finding]:
-        iam = require(snapshot.iam)
-        if iam.account_summary.account_mfa_enabled:
+        summary = require(snapshot.iam).account_summary
+        if summary.account_mfa_enabled:
             return []
+        # Unknown counts as "has a password": missing data never passes a check.
+        if summary.account_password_present == 0 and summary.account_access_keys_present == 0:
+            return []
+        password = {None: "unknown", 0: "no", 1: "yes"}.get(summary.account_password_present, "yes")
         return [
             self.build_finding(
                 snapshot,
                 resource=_root_arn(snapshot),
-                reason=f"Account {snapshot.account_id}: AccountMFAEnabled = 0.",
+                reason=(
+                    f"Account {snapshot.account_id}: AccountMFAEnabled = 0 "
+                    f"(root password present: {password})."
+                ),
             )
         ]
 

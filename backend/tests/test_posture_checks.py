@@ -104,6 +104,29 @@ def test_root_without_mfa(insecure: PostureSnapshot, secure: PostureSnapshot) ->
     assert run("root-mfa-disabled", secure) == []
 
 
+@pytest.mark.parametrize(
+    ("password", "keys", "flagged"),
+    [
+        (0, 0, False),  # centrally managed root: no credentials, nothing to protect
+        (1, 0, True),
+        (0, 1, True),  # keys without a password still make root usable
+        (None, 0, True),  # the snapshot does not say: assume the worst
+    ],
+)
+def test_root_without_mfa_matters_only_when_root_has_credentials(
+    password: int | None, keys: int, flagged: bool
+) -> None:
+    def edit(data: dict[str, Any]) -> None:
+        summary = data["iam"]["account_summary"]
+        summary.update(AccountMFAEnabled=0, AccountAccessKeysPresent=keys)
+        if password is not None:
+            summary["AccountPasswordPresent"] = password
+
+    findings = run("root-mfa-disabled", changed("secure", edit))
+
+    assert bool(findings) is flagged
+
+
 def test_root_access_keys(insecure: PostureSnapshot, secure: PostureSnapshot) -> None:
     [finding] = run("root-access-keys-present", insecure)
 

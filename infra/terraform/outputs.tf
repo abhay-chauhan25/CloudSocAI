@@ -10,6 +10,10 @@ output "trail_name" {
   value = aws_cloudtrail.lab.name
 }
 
+output "target_trail_name" {
+  value = aws_cloudtrail.target.name
+}
+
 output "trail_bucket" {
   value = aws_s3_bucket.trail_logs.id
 }

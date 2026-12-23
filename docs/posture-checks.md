@@ -54,7 +54,7 @@ Fixtures: `sample-data/aws-config/insecure-account.json` (fails every check, 11 
 
 | Check | Severity | Fails when |
 |---|---|---|
-| `root-mfa-disabled` | critical | `AccountMFAEnabled = 0` |
+| `root-mfa-disabled` | critical | `AccountMFAEnabled = 0` while root has a password or access keys (or it's unknown whether it does) |
 | `root-access-keys-present` | critical | `AccountAccessKeysPresent > 0` |
 | `iam-user-console-without-mfa` | high | A user has a console password and no MFA |
 | `iam-access-key-not-rotated` | medium | An **active** key was last rotated more than 90 days before the snapshot (root excluded: its keys are already critical) |
@@ -76,6 +76,7 @@ The reference is named by **topic**, not control number, because the numbering c
 
 - **Effective settings.** S3 Block Public Access applies at the account *or* the bucket level, so a setting is a gap only if it's off at both. The secure fixture has a bucket with a public policy that the account's `RestrictPublicBuckets` neutralises, and it's correctly not flagged.
 - **Port ranges.** A rule allowing TCP 0–65535, or all protocols, exposes SSH and RDP even though it never names port 22. UDP 22 doesn't.
+- **Root without credentials.** Accounts in an AWS Organization can have root managed centrally, with no password and no keys. MFA would protect nothing, so the check passes. If `AccountPasswordPresent` is missing from the snapshot, the check assumes a password exists: missing data never passes a check. The live lab found this case on a new account.
 - **"Logging" means logging.** A multi-region trail that has been *stopped* still fails, and so does a trail whose status couldn't be read.
 
 ## Design decisions

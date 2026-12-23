@@ -298,6 +298,47 @@ def test_command_continues_past_a_bad_object(
     assert stored > 0
 
 
+@pytest.mark.db
+def test_command_reads_several_region_folders_through_the_bucket_region(
+    s3: BaseClient,
+    stub: Stubber,
+    db_engine: Engine,
+    test_database_url: URL,
+    cloudtrail_samples_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A trail living in us-east-2 files IAM (global) events under us-east-1.
+    # An account restricted to us-east-2 must still read both folders, so
+    # every request goes to the bucket's region.
+    regions_used: list[str] = []
+
+    def session_for(profile: str | None, region: str) -> FakeSession:
+        regions_used.append(region)
+        return FakeSession(s3)
+
+    monkeypatch.setattr(ingest_s3, "create_session", session_for)
+    monkeypatch.setattr(ingest_s3, "create_db_engine", lambda: create_db_engine(test_database_url))
+    ohio = PREFIX.replace("us-east-1", "us-east-2")
+    stub.add_response("list_objects_v2", {"IsTruncated": False}, {"Bucket": BUCKET, "Prefix": ohio})
+    stub.add_response(
+        "list_objects_v2", listing_page([LOG_KEY]), {"Bucket": BUCKET, "Prefix": PREFIX}
+    )
+    stub.add_response("get_object", object_response(sample_log(cloudtrail_samples_dir)))
+    args = ["--bucket", BUCKET, "--account-id", "123456789012", "--date", "2026-10-06"]
+    args += ["--region", "us-east-2", "--region", "us-east-1", "--region", "us-east-2"]
+
+    try:
+        assert ingest_s3.main(args) == ingest_s3.EXIT_OK
+        with db_engine.connect() as connection:
+            stored = connection.scalar(text("SELECT count(*) FROM events"))
+    finally:
+        with db_engine.begin() as connection:
+            connection.execute(text("TRUNCATE events CASCADE"))
+
+    assert regions_used == ["us-east-2"]  # the first --region, since no --bucket-region
+    assert stored > 0
+
+
 def test_command_stops_when_listing_is_denied(
     s3: BaseClient, stub: Stubber, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -308,7 +349,10 @@ def test_command_stops_when_listing_is_denied(
     assert ingest_s3.main(ARGS) == ingest_s3.EXIT_AWS_UNAVAILABLE
 
 
-@pytest.mark.parametrize("extra", [["--account-id", "not-an-account"], ["--max-objects", "0"]])
+@pytest.mark.parametrize(
+    "extra",
+    [["--account-id", "not-an-account"], ["--max-objects", "0"], ["--bucket-region", "ohio"]],
+)
 def test_command_rejects_invalid_arguments(extra: list[str]) -> None:
     assert ingest_s3.main(ARGS + extra) == ingest_s3.EXIT_INVALID_ARGUMENTS
 
